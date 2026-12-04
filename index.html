@@ -151,6 +151,7 @@
   </div>
 </div>
 
+<script id="musica-embutida" type="text/plain"></script>
 <script>
 const $ = id => document.getElementById(id);
 const KEY = 'abertura_galactica_v1';
@@ -212,7 +213,15 @@ addEventListener('drop', e => { e.preventDefault(); const f = [...e.dataTransfer
   refreshFiles(); });
 $('clearMusic').onclick = () => { music = null; putFile('music', null); prepMusic(); };
 $('clearLogo').onclick = () => { logoImg = null; putFile('logo', null); refreshFiles(); };
-(async () => { music = await getFile('music'); logoImg = await getFile('logo'); refreshFiles(); prepMusic(); })();
+(async () => {
+  music = await getFile('music'); logoImg = await getFile('logo');
+  // versão em arquivo único: se nenhuma música foi escolhida, usa a que veio embutida no arquivo
+  const em = document.getElementById('musica-embutida');
+  if(!music && em && em.textContent.trim()){
+    try{ music = { name: 'Tema embutido no arquivo', blob: await (await fetch(em.textContent.trim())).blob(), embutida: true }; }catch(e){}
+  }
+  refreshFiles(); prepMusic();
+})();
 
 /* ---------- estilos ----------
    1977: números medidos quadro a quadro no filme original (tela 2,39:1).
