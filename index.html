@@ -116,7 +116,7 @@
       <input type="file" id="musicFile" accept="audio/*" hidden>
     </div>
     <div class="row">
-      <div><label>Velocidade do texto: <b id="speedV"></b> <span class="hint">(1,00 = no ritmo da música, como no filme)</span></label><input type="range" id="speed" min="0.5" max="2" step="0.05"></div>
+      <div><label>Velocidade do texto: <b id="speedV"></b> <span class="hint">(1,00 = mesma velocidade do filme)</span></label><input type="range" id="speed" min="0.5" max="2" step="0.05"></div>
       <div><label>Ajuste da música (s): <b id="delayV"></b></label><input type="range" id="musicDelay" min="-3" max="3" step="0.1">
         <div class="hint">Negativo = música começa antes do logo.</div></div>
     </div>
@@ -232,8 +232,8 @@ $('clearLogo').onclick = () => { logoImg = null; putFile('logo', null); refreshF
 const STY = {
   '1977': {
     aspect: 2.39, panDur: 14, panDist: 0.12, accel: 0.04, endAfter: 19.3, textFade: [7, 2], stars: 2600,
-    t: { inA: 1.0, inB: 1.7, outA: 6.6, outB: 7.2, logo: 9.0, crawl: 17.1 },
-    sync: { lastIn: 61.7 },   // a última linha entra 61,7 s depois do acorde, seja o texto curto ou longo
+    t: { inA: 1.0, inB: 1.7, outA: 6.6, outB: 7.2, logo: 9.0, crawl: 16.5 },
+    sync: { lastIn: 61.7 },   // no filme a última linha entra 61,7 s depois do acorde
     logoW: u => 1 / (0.93 + 0.85 * u + 0.003 * u * u * u),
     logoFade: [10.5, 12.5], logoBase: 1.0, logoMaxH: 0.94,
     intro: (W, H) => ({ fs: .112 * H, left: .156 * W, top: .392 * H, lh: 1.12 }),
@@ -329,10 +329,10 @@ function layout(){
   G = Object.assign(g, { W, H, textH: textEl.offsetHeight });
   const sp = run ? run.speed : +$('speed').value;
   if(S.sync){
-    // velocidade calculada para a última linha entrar no mesmo ponto da música que no filme
+    // velocidade constante medida no filme (o texto sobe igual, seja curto ou longo);
+    // se o texto for mais longo que o do filme, a música continua em loop até ele acabar
     const textLen = Math.max(G.Lh, G.textH - G.Lh);          // sem a margem do último parágrafo
-    const base = textLen / (S.t.logo + S.sync.lastIn - S.t.crawl);
-    G.vs = base * sp;
+    G.vs = G.v * sp;
     G.panStart = S.t.crawl + textLen / G.vs;
   } else {
     G.vs = G.v * sp;
