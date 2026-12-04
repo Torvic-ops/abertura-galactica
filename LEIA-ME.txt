@@ -11,9 +11,9 @@ Não precisa instalar nada.
 Música: arraste o arquivo de áudio (MP3, M4A, WAV) para a janela do app.
         Basta uma vez: ele fica guardado no próprio navegador.
         O app pula o silêncio do começo sozinho: o primeiro acorde cai
-        no corte do logo. Se o texto for longo (até horas), a música se
-        estende sozinha por emendas imperceptíveis, sem recomeçar, e o
-        final dela cai junto com o fim do vídeo.
+        no corte do logo. A música toca exatamente como a original. Se o
+        texto for mais longo que ela, uma seção inteira do meio se repete
+        (sem voltar ao acorde do começo) e o final cai junto com o fim.
 
 Durante a abertura:
   Espaço = pausar/continuar    ← → = voltar/avançar 5 s

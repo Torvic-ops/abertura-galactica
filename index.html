@@ -198,7 +198,7 @@ let music = null, logoImg = null; // {name, blob}
 function refreshFiles(){
   $('musicName').textContent = !music ? 'nenhuma' : !mInfo ? music.name + ' (analisando…)' :
     `${music.name} — o tema começa em ${mInfo.start.toFixed(2).replace('.', ',')} s e termina em ${mInfo.end.toFixed(1).replace('.', ',')} s · ` +
-    (mInfo.loops.length ? 'emendas contínuas encontradas: a música se estende até o fim do texto sem recomeçar' : 'sem emenda boa: repete a música inteira até o fim do texto');
+    (mInfo.loops.length ? 'música original; em textos longos repete uma seção inteira, sem voltar ao começo' : 'sem emenda boa: repete a música inteira até o fim do texto');
   $('clearMusic').style.display = music ? '' : 'none';
   $('logoName').textContent = logoImg ? logoImg.name : 'nenhuma imagem — usando o texto acima';
   $('clearLogo').style.display = logoImg ? '' : 'none';
@@ -507,14 +507,15 @@ function findLoops(buf, start, end){
     cands.push({ D, a: bestA, score: best });
   }
   if(!cands.length) return [];
-  // a emenda principal é a melhor que repete um trecho longo (>= 12 s); as outras, variadas,
-  // servem para acertar a duração sem repetir o mesmo pedaço curto várias vezes seguidas
+  // só valem emendas que repetem uma seção inteira (>= 20 s): repetir um pedaço curto de um tema
+  // conhecido soa como a música "engasgando". A principal é a mais parecida; as outras dão variedade
   cands.sort((p, q) => q.score - p.score);
-  const main = cands.find(c => c.D * hs >= 12 && c.score >= 0.86) || (cands[0].score >= 0.86 ? cands[0] : null);
+  const longOK = cands.filter(c => c.D * hs >= 20);
+  const main = longOK.find(c => c.score >= 0.88);
   if(!main) return [];
   const chosen = [main], far = 3 / hs;
-  for(const c of cands){
-    if(chosen.length >= 6 || c.score < 0.9) break;
+  for(const c of longOK){
+    if(chosen.length >= 6 || c.score < 0.92) break;
     if(chosen.some(o => Math.abs(o.D - c.D) * hs < 1.5 || (Math.abs(o.a - c.a) < far && Math.abs(o.a + o.D - c.a - c.D) < far))) continue;
     chosen.push(c);
   }
@@ -534,47 +535,57 @@ function findLoops(buf, start, end){
   return out;
 }
 
-/* Monta o caminho da música para durar exatamente o vídeo: começa no acorde, repete trechos pelas
-   emendas quantas vezes for preciso e termina com o final original junto com o fim da tela. */
-function planMusic(){
-  G.mplan = null;
-  if(!mInfo || !mInfo.loops || !mInfo.loops.length) return;
-  const { start, end, loops } = mInfo, L = end - start, TAIL = 3;   // como no filme, o tema termina ~3 s após a tela
-  const at = audioAt(), T = G.end - at + TAIL, X = T - L, P = loops[0], E = loops.slice(1, 6), opts = [];
-  if(X >= 0){
-    // principal: quantas vezes precisar; cada emenda extra: no máximo 2 vezes
-    const combos = [[]];
-    for(const e of E){ const nx = []; for(const c of combos) for(let k = 0; k <= 2; k++) nx.push(c.concat([[e, k]])); combos.splice(0, combos.length, ...nx); }
-    const k1max = Math.ceil(X / P.D) + 1;
-    for(const c of combos){
-      const extra = c.reduce((sum, [e, k]) => sum + k * e.D, 0), reps = c.reduce((sum, [, k]) => sum + k, 0);
-      if(extra > X + 8) continue;
-      for(const k1 of [Math.floor((X - extra) / P.D), Math.ceil((X - extra) / P.D)]){
-        if(k1 < 0 || k1 > k1max) continue;
-        const tot = L + k1 * P.D + extra;
-        opts.push({ j: [[P, k1], ...c], tot, cost: Math.abs(tot - T) + 0.7 * reps });
-      }
-    }
-  } else {
-    opts.push({ j: [], tot: L, cost: Math.abs(L - T) });
-    for(const lp of loops) opts.push({ j: [[lp, -1]], tot: L - lp.D, cost: Math.abs(L - lp.D - T) });
-  }
-  let best = null;
-  for(const o of opts){ o.err = Math.abs(o.tot - T); if(!best || o.cost < best.cost - 1e-6) best = o; }
-  if(!best || best.err > 8) return;              // não dá para encaixar bem: usa o modo simples (loop + fade)
-  G.end = Math.max(G.panStart + 6, at + best.tot - TAIL);   // ajusta o fim da tela em poucos segundos para casar com a música
-  const jumps = best.j.filter(([, k]) => k).map(([lp, k]) => k > 0 ? { from: lp.b, to: lp.a, c: k } : { from: lp.a, to: lp.b, c: 1 });
-  const segs = []; let p = start, t = 0, prev = false;
-  for(let guard = 0; guard < 5000; guard++){
+/* Monta o caminho da música para durar o vídeo. A música é sempre a original, sem cortes: começa
+   no acorde, repete por inteiro a mesma seção (a emenda mais perfeita) quantas vezes for preciso e
+   termina com o final original junto com o fim da tela. Se sobrar muita diferença, a tela se ajusta:
+   o texto sobe até 8% mais rápido ou mais devagar e a cena final dura até 3 s a mais ou a menos. */
+function walkPlan(jumps, start, end){
+  const J = jumps.map(j => Object.assign({}, j)), segs = [];
+  let p = start, t = 0, prev = false;
+  for(let guard = 0; guard < 20000; guard++){
     let nx = null;
-    for(const j of jumps) if(j.c > 0 && j.from > p + 0.05 && (!nx || j.from < nx.from)) nx = j;
+    for(const j of J) if(j.c > 0 && j.from > p + 0.05 && (!nx || j.from < nx.from)) nx = j;
     const stop = nx ? nx.from : end;
     segs.push({ ts: t, off: p, dur: stop - p, fin: prev, fout: !!nx });
     t += stop - p;
     if(!nx) break;
     nx.c--; p = nx.to; prev = true;
   }
-  G.mplan = { segs, xf: 0.6, tot: t, jumps: segs.length - 1 };
+  return { segs, tot: t, ok: J.every(j => j.c === 0) && segs.every(sg => sg.dur > 1.5) };
+}
+function planMusic(){
+  G.mplan = null;
+  if(!mInfo || !mInfo.loops || !mInfo.loops.length) return;
+  const { start, end, loops } = mInfo, L = end - start, TAIL = 3, at = audioAt();
+  const T = G.end - at + TAIL, X = T - L;
+  const span = Math.max(1, G.panStart - S.t.crawl), dist = span * G.vs, flex = 0.08 * span + 3;
+  const P = loops[0], opts = [];
+  // a música toca exatamente como a original, sem cortar nem pular nada; se o texto for mais longo,
+  // ela repete por inteiro a mesma seção (a emenda mais perfeita) quantas vezes precisar
+  if(X <= 0) return;                                  // texto cabe na música: toca a original (fade no fim)
+  for(const k1 of new Set([Math.floor(X / P.D), Math.ceil(X / P.D)])){
+    if(k1 < 0) continue;
+    const tot = L + k1 * P.D, err = Math.abs(tot - T);
+    opts.push({ j: [[P, k1]], tot, cost: 3 * Math.max(0, err - flex) + 0.3 * err + (tot < T ? 0.5 : 0) });
+  }
+  opts.sort((a, b) => a.cost - b.cost);
+  let best = null;
+  for(const o of opts.slice(0, 400)){
+    const jumps = o.j.filter(([, k]) => k).map(([lp, k]) => k > 0 ? { from: lp.b, to: lp.a, c: k } : { from: lp.a, to: lp.b, c: 1 });
+    const w = walkPlan(jumps, start, end);
+    if(w.ok){ best = w; break; }
+  }
+  if(!best) return;
+  // a tela se ajusta à música
+  const musicEnd = at + best.tot - TAIL;
+  let delta = musicEnd - G.end;
+  if(delta > 6 || delta < -8){
+    const hold = Math.max(-3, Math.min(3, delta)); delta -= hold;
+    const span2 = Math.max(span / 1.08, Math.min(span / 0.92, span + delta));
+    G.vs = dist / span2; G.panStart = S.t.crawl + span2;
+    G.end = Math.max(G.panStart + S.endAfter + hold, musicEnd);
+  } else G.end = Math.max(G.end, musicEnd);   // diferença pequena: o texto fica na velocidade do filme
+  G.mplan = { segs: best.segs, xf: 0.5, tot: best.tot, jumps: best.segs.length - 1 };
 }
 const FADE_UP = new Float32Array(64).map((_, i) => Math.sin(i / 63 * Math.PI / 2));
 const FADE_DN = new Float32Array(64).map((_, i) => Math.cos(i / 63 * Math.PI / 2));
