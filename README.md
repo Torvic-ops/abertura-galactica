@@ -16,7 +16,7 @@ Gerador de aberturas no estilo do texto que sobe em perspectiva dos filmes espac
 - Frase azul de abertura, logo que se afasta, texto inclinado subindo e câmera descendo no final.
 - Campos para nome da campanha, episódio, título e parágrafos; tudo salvo automaticamente.
 - Logo em texto ou imagem PNG própria.
-- Música: arraste o seu arquivo de áudio para a janela (não vem incluído). O app detecta sozinho onde o tema começa, faz o primeiro acorde cair no corte do logo e repete a música em loop até o texto acabar, com fade no final.
+- Música: arraste o seu arquivo de áudio para a janela (não vem incluído). O app detecta sozinho onde o tema começa, faz o primeiro acorde cair no corte do logo e estende a música pelo tempo que o texto durar: acha na própria música trechos que se emendam sem dar para perceber, então ela não parece recomeçar, e o final do tema cai junto com o fim do vídeo.
 - Controles: pausar, voltar/avançar 5 s, barra de tempo.
   Atalhos: `Espaço` pausa · `← →` 5 s · `Home` início · `End` fim · `Esc` sai.
 - Separação silábica em português para o texto justificado.

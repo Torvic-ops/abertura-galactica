@@ -197,7 +197,8 @@ async function getFile(k){ const db = await idb; if(!db) return null;
 let music = null, logoImg = null; // {name, blob}
 function refreshFiles(){
   $('musicName').textContent = !music ? 'nenhuma' : !mInfo ? music.name + ' (analisando…)' :
-    `${music.name} — o tema começa em ${mInfo.start.toFixed(2).replace('.', ',')} s e termina em ${mInfo.end.toFixed(1).replace('.', ',')} s (sincronizado e em loop automaticamente)`;
+    `${music.name} — o tema começa em ${mInfo.start.toFixed(2).replace('.', ',')} s e termina em ${mInfo.end.toFixed(1).replace('.', ',')} s · ` +
+    (mInfo.loops.length ? 'emendas contínuas encontradas: a música se estende até o fim do texto sem recomeçar' : 'sem emenda boa: repete a música inteira até o fim do texto');
   $('clearMusic').style.display = music ? '' : 'none';
   $('logoName').textContent = logoImg ? logoImg.name : 'nenhuma imagem — usando o texto acima';
   $('clearLogo').style.display = logoImg ? '' : 'none';
@@ -285,7 +286,7 @@ const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','
 let S = STY['1977'];  // estilo atual
 let G = {};           // geometria atual
 let run = null;       // estado da reprodução
-let actx = null, abuf = null, mInfo = null, src = null, gainN = null;
+let actx = null, abuf = null, mInfo = null, srcs = [];
 
 function drawStars(){
   const W = G.W, h = Math.ceil(G.H * 1.7), dpr = devicePixelRatio || 1;
@@ -339,6 +340,7 @@ function layout(){
     G.panStart = S.t.crawl + S.panAt(G) / G.vs;
   }
   G.end = G.panStart + S.endAfter;
+  planMusic();
   layoutLogo();
 }
 
@@ -413,8 +415,8 @@ const fmt = s => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + '
 
 /* ---------- reprodução ---------- */
 /* Música: o arquivo é analisado e o app acha onde o tema realmente começa (pula o silêncio do
-   início) e onde termina. O primeiro acorde cai no corte do logo, como no filme, e o trecho
-   tocado se repete em loop até o fim do texto, com fade no final. */
+   início) e onde termina. O primeiro acorde cai no corte do logo, como no filme; para textos
+   longos a música é estendida por emendas imperceptíveis e o final dela cai no fim do vídeo. */
 function getCtx(){ if(!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); return actx; }
 function analyzeMusic(buf){
   const sr = buf.sampleRate, n = buf.length, ch = buf.numberOfChannels, win = Math.max(1, Math.round(sr * 0.01));
@@ -429,8 +431,153 @@ function analyzeMusic(buf){
   let a = 0; while(a < rms.length && rms[a] < on) a++;
   let b = rms.length - 1; while(b > a && rms[b] < off) b--;
   const start = Math.max(0, (a - 2) * win / sr), end = Math.min(buf.duration, (b + 10) * win / sr);
-  return { start, end, len: Math.max(1, end - start) };
+  let loops = [];
+  try{ loops = findLoops(buf, start, end); }catch(e){ loops = []; }
+  return { start, end, len: Math.max(1, end - start), loops };
 }
+
+/* Emendas contínuas: procura dois momentos da música que soam quase iguais (mesmas notas, mesmo
+   timbre e volume durante ~5 s). Saltar do segundo para o primeiro, com uma transição suave,
+   estende a música sem a impressão de que ela recomeçou; o final original fica preservado. */
+function fftIP(re, im){
+  const n = re.length;
+  for(let i = 1, j = 0; i < n; i++){
+    let bit = n >> 1; for(; j & bit; bit >>= 1) j ^= bit; j ^= bit;
+    if(i < j){ let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for(let len = 2; len <= n; len <<= 1){
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang), h = len >> 1;
+    for(let i = 0; i < n; i += len){
+      let cr = 1, ci = 0;
+      for(let k = 0; k < h; k++){
+        const a = i + k, b = a + h, xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+}
+function findLoops(buf, start, end){
+  const sr = buf.sampleRate, dec = Math.max(1, Math.round(sr / 11025)), fr = sr / dec;
+  const c0 = buf.getChannelData(0), c1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : c0;
+  const i0 = Math.floor(start * sr), n = Math.floor((Math.min(buf.length, Math.floor(end * sr)) - i0) / dec) - 1;
+  const x = new Float32Array(n);
+  for(let k = 0; k < n; k++){ let v = 0; const b = i0 + k * dec; for(let j = 0; j < dec; j++) v += c0[b + j] + c1[b + j]; x[k] = v / (2 * dec); }
+  const N = 4096, hop = 1024, hs = hop / fr, F = Math.floor((n - N) / hop);
+  if(F * hs < 30) return [];
+  const hann = new Float32Array(N); for(let i = 0; i < N; i++) hann[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+  const DIM = 20, feat = new Float32Array(F * DIM), loud = new Float32Array(F), re = new Float32Array(N), im = new Float32Array(N);
+  const kLo = Math.ceil(55 * N / fr), kHi = Math.min(N / 2 - 1, Math.floor(4000 * N / fr));
+  const pc = new Int8Array(N / 2), band = new Int8Array(N / 2);
+  for(let k = kLo; k <= kHi; k++){
+    const f = k * fr / N;
+    pc[k] = ((Math.round(12 * Math.log2(f / 440)) + 69) % 12 + 12) % 12;
+    band[k] = Math.min(7, Math.floor(8 * Math.log(f / 55) / Math.log(4000 / 55)));
+  }
+  for(let f = 0; f < F; f++){
+    const o = f * hop; for(let i = 0; i < N; i++){ re[i] = x[o + i] * hann[i]; im[i] = 0; }
+    fftIP(re, im);
+    const v = feat.subarray(f * DIM, f * DIM + DIM); let e = 0;
+    for(let k = kLo; k <= kHi; k++){ const m = Math.hypot(re[k], im[k]); v[pc[k]] += m; v[12 + band[k]] += m; e += m * m; }
+    loud[f] = 10 * Math.log10(e + 1e-9);
+    let s1 = 0, s2 = 0;
+    for(let i = 0; i < 12; i++) s1 += v[i] * v[i];
+    for(let i = 12; i < 20; i++){ v[i] = Math.log(1 + v[i]); s2 += v[i] * v[i]; }
+    s1 = Math.sqrt(s1) || 1; s2 = Math.sqrt(s2) || 1;
+    for(let i = 0; i < 12; i++) v[i] *= Math.sqrt(0.6) / s1;
+    for(let i = 12; i < 20; i++) v[i] *= Math.sqrt(0.4) / s2;
+  }
+  // as emendas ficam no "miolo": longe do acorde de abertura e do final
+  const L = F * hs, lo = Math.round(Math.max(8, 0.12 * L) / hs), hi = F - 1 - Math.round(Math.max(10, 0.2 * L) / hs);
+  const W = Math.round(2.5 / hs), Dmin = Math.round(4 / hs), cands = [];
+  for(let D = Dmin; D <= hi - lo; D++){
+    const aMin = Math.max(lo, W), aMax = Math.min(hi - D, F - 1 - W - D);
+    if(aMax < aMin) continue;
+    const from = aMin - W, to = aMax + W, pre = new Float64Array(to - from + 2);
+    for(let a = from; a <= to; a++){
+      let d = 0; const p = a * DIM, q = (a + D) * DIM;
+      for(let i = 0; i < DIM; i++) d += feat[p + i] * feat[q + i];
+      pre[a - from + 1] = pre[a - from] + d;
+    }
+    let best = -9, bestA = -1;
+    for(let a = aMin; a <= aMax; a++){
+      const sc = (pre[a + W - from + 1] - pre[a - W - from]) / (2 * W + 1) - 0.015 * Math.abs(loud[a] - loud[a + D]);
+      if(sc > best){ best = sc; bestA = a; }
+    }
+    cands.push({ D, a: bestA, score: best });
+  }
+  if(!cands.length) return [];
+  // a emenda principal é a melhor que repete um trecho longo (>= 12 s); as outras, variadas,
+  // servem para acertar a duração sem repetir o mesmo pedaço curto várias vezes seguidas
+  cands.sort((p, q) => q.score - p.score);
+  const main = cands.find(c => c.D * hs >= 12 && c.score >= 0.86) || (cands[0].score >= 0.86 ? cands[0] : null);
+  if(!main) return [];
+  const chosen = [main], far = 3 / hs;
+  for(const c of cands){
+    if(chosen.length >= 6 || c.score < 0.9) break;
+    if(chosen.some(o => Math.abs(o.D - c.D) * hs < 1.5 || (Math.abs(o.a - c.a) < far && Math.abs(o.a + o.D - c.a - c.D) < far))) continue;
+    chosen.push(c);
+  }
+  const out = [];
+  for(const c of chosen){
+    // acerta a fase da onda no ponto do salto, para a transição não "embolar"
+    const ia = c.a * hop + N / 2, ib = (c.a + c.D) * hop + N / 2, Wn = Math.round(0.4 * fr), Rn = Math.round(0.06 * fr);
+    let bc = -Infinity, bs = 0;
+    for(let sft = -Rn; sft <= Rn; sft++){
+      let cc = 0;
+      for(let i = -Wn; i < Wn; i += 2){ const u = x[ia + i], w = x[ib + sft + i]; if(u !== undefined && w !== undefined) cc += u * w; }
+      if(cc > bc){ bc = cc; bs = sft; }
+    }
+    const ta = start + ia / fr, tb = start + (ib + bs) / fr;
+    out.push({ a: ta, b: tb, D: tb - ta, score: c.score });
+  }
+  return out;
+}
+
+/* Monta o caminho da música para durar exatamente o vídeo: começa no acorde, repete trechos pelas
+   emendas quantas vezes for preciso e termina com o final original junto com o fim da tela. */
+function planMusic(){
+  G.mplan = null;
+  if(!mInfo || !mInfo.loops || !mInfo.loops.length) return;
+  const { start, end, loops } = mInfo, L = end - start, TAIL = 3;   // como no filme, o tema termina ~3 s após a tela
+  const at = audioAt(), T = G.end - at + TAIL, X = T - L, P = loops[0], E = loops.slice(1, 6), opts = [];
+  if(X >= 0){
+    // principal: quantas vezes precisar; cada emenda extra: no máximo 2 vezes
+    const combos = [[]];
+    for(const e of E){ const nx = []; for(const c of combos) for(let k = 0; k <= 2; k++) nx.push(c.concat([[e, k]])); combos.splice(0, combos.length, ...nx); }
+    const k1max = Math.ceil(X / P.D) + 1;
+    for(const c of combos){
+      const extra = c.reduce((sum, [e, k]) => sum + k * e.D, 0), reps = c.reduce((sum, [, k]) => sum + k, 0);
+      if(extra > X + 8) continue;
+      for(const k1 of [Math.floor((X - extra) / P.D), Math.ceil((X - extra) / P.D)]){
+        if(k1 < 0 || k1 > k1max) continue;
+        const tot = L + k1 * P.D + extra;
+        opts.push({ j: [[P, k1], ...c], tot, cost: Math.abs(tot - T) + 0.7 * reps });
+      }
+    }
+  } else {
+    opts.push({ j: [], tot: L, cost: Math.abs(L - T) });
+    for(const lp of loops) opts.push({ j: [[lp, -1]], tot: L - lp.D, cost: Math.abs(L - lp.D - T) });
+  }
+  let best = null;
+  for(const o of opts){ o.err = Math.abs(o.tot - T); if(!best || o.cost < best.cost - 1e-6) best = o; }
+  if(!best || best.err > 8) return;              // não dá para encaixar bem: usa o modo simples (loop + fade)
+  G.end = Math.max(G.panStart + 6, at + best.tot - TAIL);   // ajusta o fim da tela em poucos segundos para casar com a música
+  const jumps = best.j.filter(([, k]) => k).map(([lp, k]) => k > 0 ? { from: lp.b, to: lp.a, c: k } : { from: lp.a, to: lp.b, c: 1 });
+  const segs = []; let p = start, t = 0, prev = false;
+  for(let guard = 0; guard < 5000; guard++){
+    let nx = null;
+    for(const j of jumps) if(j.c > 0 && j.from > p + 0.05 && (!nx || j.from < nx.from)) nx = j;
+    const stop = nx ? nx.from : end;
+    segs.push({ ts: t, off: p, dur: stop - p, fin: prev, fout: !!nx });
+    t += stop - p;
+    if(!nx) break;
+    nx.c--; p = nx.to; prev = true;
+  }
+  G.mplan = { segs, xf: 0.6, tot: t, jumps: segs.length - 1 };
+}
+const FADE_UP = new Float32Array(64).map((_, i) => Math.sin(i / 63 * Math.PI / 2));
+const FADE_DN = new Float32Array(64).map((_, i) => Math.cos(i / 63 * Math.PI / 2));
 async function prepMusic(){
   abuf = null; mInfo = null;
   if(music){
@@ -440,14 +587,38 @@ async function prepMusic(){
   refreshFiles();
 }
 function audioAt(){ return S.t.logo + (+$('musicDelay').value); }
-function stopMusic(){ if(src){ try{ src.stop(); }catch(e){} src.disconnect(); src = null; } }
+function stopMusic(){ srcs.forEach(n => { try{ n.stop(); }catch(e){} try{ n.disconnect(); }catch(e){} }); srcs = []; }
 function syncAudio(){
   stopMusic();
   if(!abuf || !mInfo || !run || run.paused || run.t >= G.end) return;
   const c = getCtx(); if(c.state === 'suspended') c.resume();
   const at = audioAt(), { start, len } = mInfo, now = c.currentTime;
-  gainN = c.createGain(); gainN.connect(c.destination);
-  src = c.createBufferSource(); src.buffer = abuf;
+  if(G.mplan){
+    // música contínua: cada trecho entra com transição suave (~0,6 s) exatamente onde o anterior sai
+    const m = run.t - at, h = G.mplan.xf / 2;
+    for(const sg of G.mplan.segs){
+      const s0 = sg.ts - (sg.fin ? h : 0), s1 = sg.ts + sg.dur + (sg.fout ? h : 0);
+      if(s1 <= m + 0.02) continue;
+      const g = c.createGain(); g.connect(c.destination);
+      const nd = c.createBufferSource(); nd.buffer = abuf; nd.connect(g);
+      const into = Math.max(0, m - s0), when = now + Math.max(0, s0 - m), dur = s1 - s0 - into;
+      const curveOK = dur > 4 * h + 0.05;
+      if(sg.fin && into === 0){
+        g.gain.setValueAtTime(0, now);
+        if(curveOK) g.gain.setValueCurveAtTime(FADE_UP, when + 0.001, 2 * h); else g.gain.linearRampToValueAtTime(1, when + 2 * h);
+      } else g.gain.setValueAtTime(1, now);
+      if(sg.fout){
+        const fo = when + dur - 2 * h;
+        if(curveOK && fo > when + 2 * h + 0.002){ g.gain.setValueAtTime(1, fo - 0.001); g.gain.setValueCurveAtTime(FADE_DN, fo, 2 * h); }
+        else g.gain.linearRampToValueAtTime(0, when + dur);
+      }
+      nd.start(when, sg.off - (sg.fin ? h : 0) + into, dur);
+      srcs.push(nd);
+    }
+    return;
+  }
+  const gainN = c.createGain(); gainN.connect(c.destination);
+  const src = c.createBufferSource(); src.buffer = abuf; srcs.push(src);
   src.loop = true; src.loopStart = start; src.loopEnd = start + len;
   src.connect(gainN);
   let when = now, off = start;
