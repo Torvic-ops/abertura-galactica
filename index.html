@@ -116,7 +116,7 @@
       <input type="file" id="musicFile" accept="audio/*" hidden>
     </div>
     <div class="row">
-      <div><label>Velocidade do texto: <b id="speedV"></b></label><input type="range" id="speed" min="0.5" max="2" step="0.05"></div>
+      <div><label>Velocidade do texto: <b id="speedV"></b> <span class="hint">(1,00 = no ritmo da música, como no filme)</span></label><input type="range" id="speed" min="0.5" max="2" step="0.05"></div>
       <div><label>Ajuste da música (s): <b id="delayV"></b></label><input type="range" id="musicDelay" min="-3" max="3" step="0.1">
         <div class="hint">Negativo = música começa antes do logo.</div></div>
     </div>
@@ -231,10 +231,11 @@ $('clearLogo').onclick = () => { logoImg = null; putFile('logo', null); refreshF
      ponto de fuga 5,6% acima do topo; ~0,44 linha por segundo                         */
 const STY = {
   '1977': {
-    aspect: 2.39, panDur: 14, panDist: 0.35, accel: 0.2, endAfter: 18, stars: 2600,
-    t: { inA: 1.0, inB: 1.7, outA: 6.6, outB: 7.2, logo: 9.0, crawl: 16.5 },
+    aspect: 2.39, panDur: 14, panDist: 0.12, accel: 0.04, endAfter: 19.3, textFade: [7, 2], stars: 2600,
+    t: { inA: 1.0, inB: 1.7, outA: 6.6, outB: 7.2, logo: 9.0, crawl: 17.1 },
+    sync: { lastIn: 61.7 },   // a última linha entra 61,7 s depois do acorde, seja o texto curto ou longo
     logoW: u => 1 / (0.93 + 0.85 * u + 0.003 * u * u * u),
-    logoFade: [8, 10], logoBase: 1.0, logoMaxH: 0.94,
+    logoFade: [10.5, 12.5], logoBase: 1.0, logoMaxH: 0.94,
     intro: (W, H) => ({ fs: .112 * H, left: .156 * W, top: .392 * H, lh: 1.12 }),
     geom(W, H){
       const fs = W * 0.072, lh = 1.5, Lh = fs * lh, th = 60 * Math.PI / 180;   // quebra as linhas igual ao filme
@@ -327,8 +328,16 @@ function layout(){
   textEl.style.top = g.far + 'px';
   G = Object.assign(g, { W, H, textH: textEl.offsetHeight });
   const sp = run ? run.speed : +$('speed').value;
-  G.vs = G.v * sp;
-  G.panStart = S.t.crawl + S.panAt(G) / G.vs;
+  if(S.sync){
+    // velocidade calculada para a última linha entrar no mesmo ponto da música que no filme
+    const textLen = Math.max(G.Lh, G.textH - G.Lh);          // sem a margem do último parágrafo
+    const base = textLen / (S.t.logo + S.sync.lastIn - S.t.crawl);
+    G.vs = base * sp;
+    G.panStart = S.t.crawl + textLen / G.vs;
+  } else {
+    G.vs = G.v * sp;
+    G.panStart = S.t.crawl + S.panAt(G) / G.vs;
+  }
   G.end = G.panStart + S.endAfter;
   layoutLogo();
 }
@@ -387,10 +396,12 @@ function frame(t){
   // 3) texto subindo
   let dist = Math.max(0, t - T.crawl) * G.vs;
   if(S.accel && t > G.panStart){            // aceleração final medida no filme (linhas/s², por até 8 s)
-    const u = t - G.panStart, a = S.accel * G.Lh * (G.vs / G.v);
+    const u = t - G.panStart, a = S.accel * G.Lh * Math.max(1, G.vs / G.v);
     dist += u < 8 ? .5 * a * u * u : .5 * a * 64 + a * 8 * (u - 8);
   }
   textEl.style.transform = `translateY(${-dist}px)`;
+  // o texto vai se apagando nos últimos segundos, como no filme
+  crawlview.style.opacity = S.textFade ? Math.max(0, Math.min(1, (G.end - S.textFade[1] - t) / (S.textFade[0] - S.textFade[1]))) : 1;
   // 4) câmera desce no final (estilo 2015)
   const p = Math.min(1, Math.max(0, (t - G.panStart) / S.panDur)), e = p * p * (3 - 2 * p);
   world.style.transform = e ? `translateY(${-e * G.H * S.panDist}px)` : '';
