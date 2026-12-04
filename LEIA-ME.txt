@@ -1,0 +1,23 @@
+ABERTURA GALÁCTICA — Torvic Labs
+================================
+
+Não precisa instalar nada.
+
+1. Extraia a pasta do ZIP para qualquer lugar (Área de Trabalho, Documentos...).
+2. Dê dois cliques em "Abrir Abertura.cmd".
+   (Se não abrir, dê dois cliques em "index.html": abre no navegador.)
+3. Digite o texto, escolha o estilo e clique em "Iniciar em tela cheia".
+
+Música: arraste o arquivo de áudio (MP3, M4A, WAV) para a janela do app.
+        Basta uma vez: ele fica guardado no próprio navegador.
+
+Durante a abertura:
+  Espaço = pausar/continuar    ← → = voltar/avançar 5 s
+  Home = do início             End = fim            Esc = sair
+  Mexa o mouse para ver a barra de controles.
+
+Gravar em vídeo: Win + Alt + R (gravador do Windows).
+
+Fonte do estilo 1977: o visual fica idêntico ao filme com a fonte
+"News Gothic" (NewsGoth BT) instalada no PC. Sem ela, o app usa Arial,
+que fica parecida, mas não igual.
